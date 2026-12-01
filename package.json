@@ -1,0 +1,30 @@
+{
+  "name": "chamber-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "Local MCP coordination bridge, hard scope locks, and async messaging between OpenChamber (OpenCode) and Antigravity (agy)",
+  "type": "module",
+  "exports": {
+    "./server": "./src/opencode/plugin.ts"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "mcp": "node src/mcp/server.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "check": "npm run typecheck && npm test",
+    "install:local": "node scripts/install.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.27.1",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.8.3",
+    "vitest": "^3.2.4"
+  }
+}

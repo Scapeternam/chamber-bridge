@@ -1,0 +1,75 @@
+// chamber-bridge: two coding agents, one repository, one local SQLite file.
+model {
+  user = actor 'You' {
+    description 'Gives the work, reviews and merges'
+  }
+
+  opencode = zone 'OpenCode server (OpenChamber)' {
+    session = app 'OpenChamber session' {
+      description 'The coding agent you talk to'
+    }
+    plugin = core 'chamber-bridge plugin' {
+      description 'execute.before guard · wake loop (every 3 s)'
+    }
+    mcp = entry 'chamber-bridge MCP server' {
+      description 'stdio · 14 tools'
+    }
+  }
+
+  antigravity = zone 'Antigravity CLI (agy)' {
+    conversation = app 'agy conversation' {
+      description 'Interactive, or headless with agy -p'
+    }
+    hooks = core 'agy hooks' {
+      description 'SessionStart · PreToolUse · PreInvocation'
+    }
+    mcp = entry 'chamber-bridge MCP server' {
+      description 'stdio · same tools'
+    }
+  }
+
+  machine = zone 'Your machine' {
+    db = external 'bridge.db (SQLite, WAL)' {
+      description 'agents · locks · messages · tasks'
+    }
+    repo = external 'Git repository' {
+      description 'project id = git-common-dir · one worktree per agent'
+    }
+    runner = core 'dispatch runner' {
+      description 'Detached node process, one per dispatch'
+    }
+  }
+
+  task = zone 'A shared task (tasks table)' {
+    open = app 'open' {
+      description 'Created with task_create'
+    }
+    in_progress = app 'in_progress' {
+      description 'Claimed: assignee set, scope_hints locked'
+    }
+    review = app 'review' {
+      description 'Work ready for a human or peer'
+    }
+    blocked = app 'blocked' {
+      description 'Needs an answer, or a dispatch failed'
+    }
+    done = app 'done' {
+      description 'Integrated'
+    }
+  }
+
+  user -> opencode.session 'asks for work'
+  opencode.session -> opencode.mcp 'MCP tool calls'
+  opencode.plugin -> opencode.session 'guards edits, wakes it up'
+  opencode.plugin -> machine.db 'reads locks, claims wake-ups'
+  opencode.mcp -> machine.db 'reads and writes'
+  opencode.mcp -> machine.repo 'resolves project, adds worktrees'
+  opencode.mcp -> machine.runner 'spawns (dispatch_agy)'
+  machine.runner -> antigravity.conversation 'runs agy -p'
+  machine.runner -> machine.db 'reports the result'
+  antigravity.conversation -> antigravity.mcp 'MCP tool calls'
+  antigravity.hooks -> antigravity.conversation 'allow or deny, inject inbox'
+  antigravity.hooks -> machine.db 'registers, reads locks'
+  antigravity.mcp -> machine.db 'reads and writes'
+  antigravity.conversation -> machine.repo 'edits its worktree'
+}

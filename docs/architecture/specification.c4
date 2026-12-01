@@ -1,0 +1,27 @@
+// zone = a real boundary (process, folder, machine); boxes carry real names.
+specification {
+  element zone {
+    notation "Boundary (process, folder, machine)"
+    style { color muted; border dashed; opacity 10% }
+  }
+  element entry {
+    notation "Entry point (MCP server, CLI)"
+    style { color sky }
+  }
+  element core {
+    notation "chamber-bridge logic"
+    style { color amber }
+  }
+  element app {
+    notation "Agent session or task state"
+    style { color green }
+  }
+  element external {
+    notation "Storage or external tool"
+    style { color gray }
+  }
+  element actor {
+    notation "Person"
+    style { shape person; color slate }
+  }
+}

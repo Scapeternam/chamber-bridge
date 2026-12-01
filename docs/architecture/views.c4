@@ -1,0 +1,63 @@
+views {
+  view overview {
+    title 'chamber-bridge: who talks to whom'
+    description 'Each harness runs its own MCP server; they only meet in one local SQLite file. No proxy, no shared credentials.'
+
+    include user, opencode, opencode.*, antigravity, antigravity.*, machine, machine.db, machine.repo
+    // dispatch_agy has its own view.
+    exclude opencode.mcp -> machine.repo
+    autoLayout LeftRight
+  }
+
+  dynamic view message_wake {
+    title 'A peer message wakes an idle OpenChamber session'
+    description 'Only handover, review_request, question and blocker wake a session; info never does. At most 5 wake-ups in a row without a human turn.'
+
+    antigravity.conversation -> antigravity.mcp 'post_message handover'
+    antigravity.mcp -> machine.db 'insert message'
+    opencode.plugin -> machine.db 'every 3 s: claim wake batch'
+    opencode.plugin <- machine.db 'handover for your session'
+    opencode.plugin -> opencode.session 'session.synthetic (queued)'
+    opencode.session -> opencode.mcp 'read_inbox, ack_message'
+    opencode.mcp -> machine.db 'mark acknowledged'
+
+    include opencode, antigravity, machine
+    autoLayout TopBottom
+  }
+
+  dynamic view dispatch_agy {
+    title 'dispatch_agy: OpenChamber hands a task to a headless agy'
+    description 'agy works in its own worktree and never commits. The result comes back as a message, so you review the diff before anything is merged.'
+
+    user -> opencode.session 'delegate this task'
+    opencode.session -> opencode.mcp 'task_create, dispatch_agy'
+    opencode.mcp -> machine.repo 'worktree add agy/<id>'
+    opencode.mcp -> machine.runner 'spawn detached'
+    machine.runner -> antigravity.conversation 'agy -p --mode accept-edits'
+    antigravity.conversation -> antigravity.mcp 'task_claim'
+    antigravity.mcp -> machine.db 'lock scope_hints'
+    antigravity.conversation -> machine.repo 'edit files'
+    antigravity.conversation -> antigravity.mcp 'task_update review'
+    machine.runner <- antigravity.conversation 'JSON result'
+    machine.runner -> machine.db 'handover, agy offline'
+    opencode.plugin -> opencode.session 'wake: handover'
+
+    include opencode, antigravity, machine
+    autoLayout TopBottom
+  }
+
+  dynamic view task_lifecycle {
+    title 'Lifecycle of a shared task'
+    description 'Claiming is atomic: one owner per task, its scope_hints locked in the same transaction.'
+
+    task.open -> task.in_progress 'task_claim'
+    task.in_progress -> task.review 'task_update review'
+    task.in_progress -> task.blocked 'task_update blocked'
+    task.open -> task.blocked 'dispatch: agy never claimed'
+    task.blocked -> task.in_progress 'task_update in_progress'
+    task.review -> task.done 'task_update done'
+
+    include task
+    autoLayout TopBottom
+  }
+}
