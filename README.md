@@ -7,7 +7,7 @@ chamber-bridge is a local MCP server plus one plugin per harness. Both agents re
 - **Hard locks.** When another agent holds a lock on a file or a parent folder, write tools are denied mechanically, in both harnesses. Working alone, nothing gets in the way.
 - **Async messages that wake you up.** A handover, review request, question or blocker from agy wakes an idle OpenChamber session.
 - **Shared task backlog** with atomic claims: one owner per task, its paths locked in the same transaction.
-- **`dispatch_agy`**: OpenChamber runs `agy -p` on a task in its own worktree and gets the result back as a message.
+- **`dispatch_agy`**: OpenChamber runs agy (over ACP, `agy acp`) on a task in its own worktree and gets the result back as a message.
 
 Each harness keeps its own login and model. chamber-bridge never proxies model calls and never shares credentials.
 
@@ -47,21 +47,19 @@ Only `handover`, `review_request`, `question` and `blocker` wake a session; `inf
   <img alt="open → in_progress (task_claim) → review → done; in_progress ↔ blocked." src="docs/images/light/task_lifecycle.png">
 </picture>
 
-### `dispatch_agy`: hand a task to a headless agy
+### `dispatch_agy`: hand a task to agy
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/dark/dispatch_agy.png">
-  <img alt="OpenChamber creates a worktree, a detached runner starts agy -p, agy claims and does the task, the runner posts a handover that wakes OpenChamber." src="docs/images/light/dispatch_agy.png">
+  <img alt="OpenChamber creates a worktree, a detached runner starts agy acp, agy claims and does the task, the runner posts a handover that wakes OpenChamber." src="docs/images/light/dispatch_agy.png">
 </picture>
 
 1. Create the task with `task_create` (give `scope_hints`), then call `dispatch_agy(cwd, task_id)`.
 2. chamber-bridge creates a worktree `<repo>-agy-<id>` on branch `agy/<id>` (or uses the current one with `worktree: "current"`) and starts a detached runner.
-3. The runner starts `agy -p --mode accept-edits`. agy claims the task, edits files and marks the task `review`. It never commits.
-4. When agy exits, the runner posts a `handover` to you, or a `blocker` if agy failed or never claimed the task. The message lists the uncommitted changes and agy's conversation id (`agy -r <id> -p "..."` resumes it). The agy agent is then marked offline.
+3. The runner starts `agy acp` (Agent Client Protocol, see [ADR 0001](docs/adr/0001-acp-transport-for-dispatched-agy.md)), opens a session in `accept-edits` mode and hands it the chamber-bridge MCP server, since `agy acp` does not load the MCP servers of its plugins. agy claims the task, edits files and marks the task `review`. It never commits.
+4. When agy ends its turn, the runner posts a `handover` to you, or a `blocker` if agy failed or never claimed the task. The message lists the uncommitted changes and agy's conversation id. The agy agent is then marked offline.
 
-In headless mode agy auto-denies every tool that needs a permission (shell commands, MCP tools) instead of waiting. `dispatch_agy` therefore allows the chamber-bridge tools plus the commands you list in `allow_commands` (for example `["npm test"]`). Denied actions are reported in the handover.
-
-> `agy --settings` replaces the `permissions.allow` list of your agy settings instead of merging with it. This is why the dispatch always lists the chamber-bridge tools itself.
+agy asks the runner before each shell command and each MCP tool call. The runner allows the chamber-bridge tools and the commands you list in `allow_commands` (for example `["npm test"]`, which also allows `npm test -- x` but nothing chained with `;`, `&&`, `|` or redirections). Everything else is refused and listed in the handover.
 
 Job, log and result files are written to `dispatch/`, next to the database.
 
@@ -106,7 +104,6 @@ Running it twice changes nothing.
 | `CHAMBER_BRIDGE_MAX_AUTO_WAKES` | `5` | Wake-ups in a row without a human turn |
 | `CHAMBER_BRIDGE_POLL_INTERVAL_MS` | `3000` | OpenCode plugin delivery loop |
 | `CHAMBER_BRIDGE_AGY_BIN` | `~/.local/bin/agy` if present, else `agy` | Binary started by `dispatch_agy` |
-| `CHAMBER_BRIDGE_AGY_MCP_SERVER` | `chamber-bridge_chamber-bridge` | Server name agy uses for chamber-bridge, for its `mcp(...)` allow-rules |
 
 The OpenCode plugin logs delivery failures to `opencode-plugin.log` next to the database, since plugin stderr does not reach OpenCode's log.
 
