@@ -9,9 +9,9 @@ import { BridgeError } from "../core/errors.ts";
 import type { TaskRecord } from "../core/types.ts";
 
 /**
- * Launches a headless `agy -p` run on a shared task, in the background, from OpenChamber.
- * The detached runner (dispatch-runner.ts) reports back through chamber-bridge itself:
- * a handover/blocker message to the dispatcher (which wakes OpenChamber) and a task note.
+ * Launches an agy run on a shared task, in the background, from OpenChamber (ADR 0001).
+ * The detached runner (dispatch-runner.ts) drives `agy acp` and reports back through chamber-bridge
+ * itself: a handover/blocker message to the dispatcher (which wakes OpenChamber) and a task note.
  */
 
 export const DISPATCH_MODES = ["accept-edits", "plan"] as const;
@@ -20,15 +20,26 @@ export type DispatchMode = (typeof DISPATCH_MODES)[number];
 export const DISPATCH_WORKTREES = ["new", "current"] as const;
 export type DispatchWorktree = (typeof DISPATCH_WORKTREES)[number];
 
+/**
+ * Version of the job file. The MCP server writes it with the code it loaded at start-up, while the runner is
+ * read from disk at each dispatch: after an update both can differ until the server restarts.
+ */
+export const DISPATCH_JOB_FORMAT = 2;
+
 export interface DispatchJob {
+  format: number;
   jobId: string;
   taskId: string;
   dispatcherAgentId: string;
   worktreePath: string;
   branch: string | null;
   agyBin: string;
-  args: string[];
-  /** Hard kill deadline for the agy process (agy's own --print-timeout fires first). */
+  mode: DispatchMode;
+  model: string | null;
+  /** Commands agy may run without a Permission request (exact, or followed by arguments). */
+  allowCommands: string[];
+  instructions: string | null;
+  /** Deadline for the whole agy run. */
   killAfterMs: number;
   dbPath: string;
   jobPath: string;
@@ -75,40 +86,28 @@ export const AGY_BRIDGE_TOOLS = [
   "task_update",
 ] as const;
 
-/** agy names plugin MCP servers `<plugin>_<server>`; override if chamber-bridge is installed differently. */
-export function agyBridgeServerName(env: NodeJS.ProcessEnv = process.env): string {
-  return env.CHAMBER_BRIDGE_AGY_MCP_SERVER?.trim() || "chamber-bridge_chamber-bridge";
+/** Name under which the runner hands the chamber-bridge MCP server to agy; agy then calls its tools `mcp_<name>_<tool>`. */
+export const AGY_BRIDGE_SERVER_NAME = "chamber-bridge";
+
+const MCP_SERVER_PATH = fileURLToPath(new URL("../mcp/server.ts", import.meta.url));
+
+/**
+ * The chamber-bridge MCP server, in ACP `session/new` form. `agy acp` does not load the MCP servers of its
+ * plugins, so the runner passes this one explicitly, pointed at the same database as the dispatch.
+ */
+export function bridgeMcpServer(dbPath: string) {
+  return {
+    name: AGY_BRIDGE_SERVER_NAME,
+    command: process.execPath,
+    args: [MCP_SERVER_PATH],
+    env: [
+      { name: "CHAMBER_BRIDGE_CLIENT", value: "agy" },
+      { name: "CHAMBER_BRIDGE_DB", value: dbPath },
+    ],
+  };
 }
 
-export function buildAgyArgs(input: {
-  prompt: string;
-  mode: DispatchMode;
-  timeoutMinutes: number;
-  model?: string;
-  allowCommands?: string[];
-  mcpServerName?: string;
-}): string[] {
-  const args = [
-    "-p",
-    input.prompt,
-    "--output-format",
-    "json",
-    "--mode",
-    input.mode,
-    "--print-timeout",
-    `${input.timeoutMinutes}m`,
-  ];
-  if (input.model?.trim()) args.push("--model", input.model.trim());
-  // Headless agy auto-denies any tool needing permission (shell, MCP). --settings replaces the
-  // user's permissions.allow instead of merging, so the bridge tools are always listed here.
-  const server = input.mcpServerName ?? agyBridgeServerName();
-  const commands = (input.allowCommands ?? []).map((c) => c.trim()).filter(Boolean);
-  const allow = [...AGY_BRIDGE_TOOLS.map((t) => `mcp(${server}/${t})`), ...commands.map((c) => `command(${c})`)];
-  args.push("--settings", JSON.stringify({ permissions: { allow } }));
-  return args;
-}
-
-export function buildDispatchPrompt(task: TaskRecord, worktreePath: string, branch: string | null, instructions?: string): string {
+export function buildDispatchPrompt(task: TaskRecord, worktreePath: string, branch: string | null, agentId: string, instructions?: string | null): string {
   const lines = [
     `You are an Antigravity (agy) agent dispatched by chamber-bridge to work on shared task ${task.taskId}.`,
     "",
@@ -118,10 +117,10 @@ export function buildDispatchPrompt(task: TaskRecord, worktreePath: string, bran
     instructions?.trim() ? `Additional instructions:\n${instructions.trim()}` : null,
     "",
     "Rules:",
-    `1. First call the chamber-bridge MCP tool task_claim with task_id="${task.taskId}" and agent_id set to your own agent_id (agy:<your conversation id>, announced by chamber-bridge at session start). If the claim fails, stop and explain why.`,
+    `1. First call the chamber-bridge MCP tool task_claim with task_id="${task.taskId}" and agent_id="${agentId}". If the claim fails, stop and explain why.`,
     `2. Work only inside ${worktreePath}${branch ? ` (branch ${branch})` : ""}.`,
     "3. Do not commit, push or merge anything: the user integrates the result.",
-    "4. Shell commands that were not allowed are denied automatically; do not retry them, report them instead.",
+    "4. Shell commands that were not allowed are refused; do not retry them, report them instead.",
     `5. When finished, call task_update with task_id="${task.taskId}", status="review", a short note, result_refs listing the files you changed, and release_locks=true. Then reply with a short summary.`,
   ];
   return lines.filter((l): l is string => l !== null).join("\n");
@@ -183,20 +182,18 @@ export function startDispatch(core: BridgeCore, input: StartDispatchInput): Disp
   const runsDir = join(dirname(input.dbPath), "dispatch");
   mkdirSync(runsDir, { recursive: true });
   const job: DispatchJob = {
+    format: DISPATCH_JOB_FORMAT,
     jobId,
     taskId: task.taskId,
     dispatcherAgentId: dispatcher.agentId,
     worktreePath: wt.path,
     branch: wt.branch,
     agyBin: input.agyBin ?? resolveAgyBin(),
-    args: buildAgyArgs({
-      prompt: buildDispatchPrompt(task, wt.path, wt.branch, input.instructions),
-      mode,
-      timeoutMinutes,
-      model: input.model,
-      allowCommands: input.allowCommands,
-    }),
-    killAfterMs: (timeoutMinutes + 2) * 60_000,
+    mode,
+    model: input.model?.trim() || null,
+    allowCommands: (input.allowCommands ?? []).map((c) => c.trim()).filter(Boolean),
+    instructions: input.instructions?.trim() || null,
+    killAfterMs: timeoutMinutes * 60_000,
     dbPath: input.dbPath,
     jobPath: join(runsDir, `${jobId}.json`),
     resultPath: join(runsDir, `${jobId}.result.json`),

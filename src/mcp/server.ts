@@ -504,10 +504,10 @@ export function createBridgeMcpServer(options: CreateBridgeServerOptions): McpSe
     "dispatch_agy",
     {
       description:
-        "Hand an open shared task to a headless Antigravity run (`agy -p`) in the background, by default in a new Git worktree " +
-        "on branch agy/<id>. agy claims the task itself; when it exits, chamber-bridge posts a handover (or blocker) message to you " +
-        "with the changed files, which wakes this OpenChamber session, and marks the agy agent offline. agy never commits. " +
-        "Shell commands are denied in headless mode unless listed in allow_commands.",
+        "Hand an open shared task to an Antigravity run (`agy acp`) in the background, by default in a new Git worktree " +
+        "on branch agy/<id>. agy claims the task itself; when it ends its turn, chamber-bridge posts a handover (or blocker) message " +
+        "to you with the changed files, which wakes this OpenChamber session, and marks the agy agent offline. agy never commits. " +
+        "agy may use the chamber-bridge tools and the commands in allow_commands; other commands are refused and listed in the handover.",
       inputSchema: {
         cwd: z.string().describe("Absolute path inside the repository the task belongs to."),
         task_id: z.string().min(1).describe("Open task to dispatch (create it first with task_create)."),
@@ -515,8 +515,8 @@ export function createBridgeMcpServer(options: CreateBridgeServerOptions): McpSe
         worktree: z.enum(DISPATCH_WORKTREES).optional().describe("'new' (default): create <repo>-agy-<id> on branch agy/<id>; 'current': run in cwd's worktree."),
         mode: z.enum(DISPATCH_MODES).optional().describe("agy execution mode: 'accept-edits' (default, file edits allowed) or 'plan' (read-only)."),
         model: z.string().optional().describe("agy model (see `agy models`); default is agy's."),
-        allow_commands: z.array(z.string().min(1)).optional().describe("Shell commands agy may run, each passed as an allow-rule command(<value>), e.g. 'npm test'."),
-        timeout_minutes: z.number().int().min(1).max(240).optional().describe("agy print timeout in minutes (default 30)."),
+        allow_commands: z.array(z.string().min(1)).optional().describe("Shell commands agy may run without asking, exactly or followed by arguments, e.g. 'npm test'."),
+        timeout_minutes: z.number().int().min(1).max(240).optional().describe("Time limit for the agy run in minutes (default 30)."),
         agent_id: z.string().optional().describe("Dispatcher agent_id (optional if inferred from session)."),
       },
     },

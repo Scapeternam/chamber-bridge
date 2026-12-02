@@ -37,9 +37,9 @@ Use `chamber-bridge` whenever **OpenChamber (OpenCode)** and **Antigravity (`agy
 - Always call `ack_message(message_ids=[...])` after reading and handling inbox messages (do NOT reply with an actionable message just to say "thanks / got it").
 
 ### Delegating a task to agy from OpenChamber
-- Create the task (`task_create` with `scope_hints`), then call `dispatch_agy(cwd, task_id, instructions?, allow_commands?)`. It runs `agy -p` in the background, by default in a new worktree `<repo>-agy-<id>` on branch `agy/<id>`; agy claims the task itself and never commits.
-- Headless agy auto-denies shell commands: list the ones it needs in `allow_commands` (e.g. `["npm test"]`); denied ones are reported back.
-- When agy exits, you receive a `handover` (or `blocker`) message with the worktree's uncommitted changes and the agy conversation id; review the diff there before integrating anything.
+- Create the task (`task_create` with `scope_hints`), then call `dispatch_agy(cwd, task_id, instructions?, allow_commands?)`. It runs `agy acp` in the background, by default in a new worktree `<repo>-agy-<id>` on branch `agy/<id>`; agy claims the task itself and never commits.
+- agy may use the chamber-bridge tools and the commands in `allow_commands` (e.g. `["npm test"]`, which also allows `npm test -- x` but nothing chained with `;`, `&&`, `|`…); other commands are refused and reported back.
+- When agy ends its turn, you receive a `handover` (or `blocker`) message with the worktree's uncommitted changes and the agy conversation id; review the diff there before integrating anything.
 
 ### Wrapping up
 1. Update any task via `task_update(task_id, status="done" | "review", note="...", result_refs=[...], release_locks=true)`.
